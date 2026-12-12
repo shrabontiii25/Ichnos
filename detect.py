@@ -1,4 +1,5 @@
 import argparse
+import json
 import time
 from collections import defaultdict, deque
 from dataclasses import dataclass
@@ -116,12 +117,90 @@ def detect_impossible_travel(
     return alerts
 
 
+def intervals_overlap(
+    a_start: datetime,
+    a_end: datetime,
+    b_start: datetime,
+    b_end: datetime,
+    tolerance_sec: int = 60,
+) -> bool:
+    tol = timedelta(seconds=tolerance_sec)
+    return (a_start - tol) <= b_end and (b_start - tol) <= a_end
+
+
+def evaluate(alerts: list[dict], ground_truth: list[dict]) -> dict:
+    """Match detected alerts against ground-truth incidents and compute metrics."""
+    matched_gt: set[int] = set()
+    tp = 0
+    fp = 0
+
+    for alert in alerts:
+        match_idx = None
+        for idx, gt in enumerate(ground_truth):
+            if idx in matched_gt:
+                continue
+            if alert["type"] != gt["type"] or alert["entity"] != gt["entity"]:
+                continue
+            gt_start = parse_ts(gt["start_time"])
+            gt_end = parse_ts(gt["end_time"])
+            if intervals_overlap(alert["start_time"], alert["end_time"], gt_start, gt_end):
+                match_idx = idx
+                break
+
+        if match_idx is not None:
+            matched_gt.add(match_idx)
+            tp += 1
+        else:
+            fp += 1
+
+    fn = len(ground_truth) - len(matched_gt)
+    precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
+    recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+    f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) > 0 else 0.0
+
+    return {
+        "tp": tp,
+        "fp": fp,
+        "fn": fn,
+        "precision": precision,
+        "recall": recall,
+        "f1": f1,
+    }
+
+
+def run_sweep(records: list[LogRecord], ground_truth: list[dict]) -> None:
+    """Evaluate precision/recall tradeoffs across varying detector thresholds."""
+    configs = [
+        (3, 60, 250.0),    # Very aggressive: catches everything, high false alarms
+        (5, 60, 500.0),    # Sensitive
+        (8, 60, 900.0),    # Balanced default
+        (15, 60, 1500.0),  # Conservative
+        (25, 60, 5000.0),  # Very strict: zero false alarms, misses smaller attacks
+    ]
+
+    print("\n=== Threshold Sensitivity Sweep ===")
+    print("| BF Threshold | Max Speed (km/h) | TP | FP | FN | Precision | Recall | F1 |")
+    print("|---:|---:|---:|---:|---:|---:|---:|---:|")
+    for bf_thresh, bf_win, speed in configs:
+        alerts = detect_brute_force(records, bf_thresh, bf_win) + detect_impossible_travel(
+            records, speed
+        )
+        m = evaluate(alerts, ground_truth)
+        print(
+            f"| {bf_thresh} fails / {bf_win}s | {speed:.0f} | "
+            f"{m['tp']} | {m['fp']} | {m['fn']} | "
+            f"{m['precision']:.1%} | {m['recall']:.1%} | {m['f1']:.1%} |"
+        )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Ichnos log-based threat detector & evaluator")
     parser.add_argument("--log", type=Path, default=Path("data/auth.log"), help="Input log path")
+    parser.add_argument("--key", type=Path, default=Path("data/ground_truth.json"), help="Ground truth JSON path")
     parser.add_argument("--bf-threshold", type=int, default=8, help="Failed attempts threshold")
     parser.add_argument("--bf-window", type=int, default=60, help="Brute-force time window in seconds")
     parser.add_argument("--max-speed", type=float, default=900.0, help="Max plausible travel speed (km/h)")
+    parser.add_argument("--sweep", action="store_true", help="Run threshold sensitivity sweep")
     args = parser.parse_args()
 
     t0 = time.perf_counter()
@@ -129,11 +208,22 @@ def main() -> None:
     bf_alerts = detect_brute_force(records, args.bf_threshold, args.bf_window)
     it_alerts = detect_impossible_travel(records, args.max_speed)
     elapsed = time.perf_counter() - t0
-    throughput = len(records) / elapsed if elapsed > 0 else 0.0
 
     all_alerts = bf_alerts + it_alerts
+    throughput = len(records) / elapsed if elapsed > 0 else 0.0
+
     print(f"Processed {len(records):,} lines in {elapsed:.4f}s ({throughput:,.0f} lines/sec)")
     print(f"Detections: {len(all_alerts)} total ({len(bf_alerts)} brute-force, {len(it_alerts)} impossible-travel)")
+
+    if args.key.exists():
+        ground_truth = json.loads(args.key.read_text(encoding="utf-8"))
+        metrics = evaluate(all_alerts, ground_truth)
+        print(
+            f"Evaluation -> TP: {metrics['tp']} | FP: {metrics['fp']} | FN: {metrics['fn']} | "
+            f"Precision: {metrics['precision']:.1%} | Recall: {metrics['recall']:.1%} | F1: {metrics['f1']:.1%}"
+        )
+        if args.sweep:
+            run_sweep(records, ground_truth)
 
 
 if __name__ == "__main__":
