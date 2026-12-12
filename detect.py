@@ -195,6 +195,27 @@ def run_sweep(records: list[LogRecord], ground_truth: list[dict]) -> None:
         )
 
 
+
+def serialize_alerts(alerts: list[dict]) -> list[dict]:
+    """Convert internal alert dicts into JSON/CSV-ready records with ISO-8601 strings."""
+    serialized: list[dict] = []
+    for idx, alert in enumerate(alerts, start=1):
+        serialized.append(
+            {
+                "alert_id": f"ALT-{idx:03d}",
+                "type": alert["type"],
+                "entity": alert["entity"],
+                "start_time": alert["start_time"].strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "end_time": alert["end_time"].strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "attempts": alert.get("attempts", ""),
+                "from_city": alert.get("from_city", ""),
+                "to_city": alert.get("to_city", ""),
+                "speed_kmh": alert.get("speed_kmh", ""),
+            }
+        )
+    return serialized
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Ichnos log-based threat detector & evaluator")
     parser.add_argument("--log", type=Path, default=Path("data/auth.log"), help="Input log path")
