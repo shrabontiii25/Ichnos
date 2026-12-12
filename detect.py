@@ -271,6 +271,8 @@ def export_alerts(alerts: list[dict], out_path: Path, fmt: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Ichnos log-based threat detector & evaluator")
     parser.add_argument("--log", type=Path, default=Path("data/auth.log"), help="Input log path")
+    parser.add_argument("--format", choices=["synthetic", "ssh"], default="synthetic", help="Input log format")
+    parser.add_argument("--year", type=int, default=2026, help="Year assumed for syslog timestamps")
     parser.add_argument("--key", type=Path, default=Path("data/ground_truth.json"), help="Ground truth JSON path")
     parser.add_argument("--bf-threshold", type=int, default=8, help="Failed attempts threshold")
     parser.add_argument("--bf-window", type=int, default=60, help="Brute-force time window in seconds")
@@ -281,7 +283,7 @@ def main() -> None:
     args = parser.parse_args()
 
     t0 = time.perf_counter()
-    records = parse_logs(args.log)
+    records = parse_ssh_logs(args.log, args.year) if args.format == "ssh" else parse_logs(args.log)
     bf_alerts = detect_brute_force(records, args.bf_threshold, args.bf_window)
     it_alerts = detect_impossible_travel(records, args.max_speed)
     elapsed = time.perf_counter() - t0
