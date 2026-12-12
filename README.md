@@ -1,5 +1,7 @@
 # Ichnos — Log-Based Threat Detector
 
+![CI](https://github.com/shrabontiii25/Ichnos/actions/workflows/tests.yml/badge.svg)
+
 **Ichnos** (Greek: *ἴχνος*, "trace" or "footprint") is a lightweight command-line authentication log analyzer and synthetic benchmark harness built with the Python 3 standard library. It generates realistic login traffic with injected attacks, detects **brute-force**, **impossible-travel**, and **password-spraying** anomalies, and evaluates precision, recall, F1 score, and throughput against a ground-truth answer key.
 
 ## Architecture
