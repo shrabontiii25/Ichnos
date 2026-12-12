@@ -20,8 +20,8 @@ One space-separated event per line with UTC ISO-8601 timestamps:
 ## Quickstart
 
 ```bash
-# 1. Generate 100,000 synthetic log lines with 27 injected attacks
-python3 generate.py --lines 100000 --brute-force 15 --impossible-travel 12 --seed 42
+# 1. Generate 100,000 synthetic log lines with 33 injected attacks (15 BF, 12 IT, 6 PS)
+python3 generate.py --lines 100000 --brute-force 15 --impossible-travel 12 --spray 6 --seed 42
 
 # 2. Run detectors and evaluate against the ground-truth answer key
 python3 detect.py --log data/auth.log --key data/ground_truth.json
@@ -36,20 +36,20 @@ python3 detect.py --log tests/sample_ssh_auth.log --format ssh
 
 ## Benchmark Results
 
-Measured on a 100,000-line synthetic dataset (`--seed 42`, 27 injected attacks: 15 brute-force bursts, 12 impossible-travel logins):
+Measured on a 100,000-line synthetic dataset (`--seed 42`, 33 injected attacks: 15 brute-force bursts, 12 impossible-travel logins, 6 `/24` password-spray campaigns):
 
-- **Throughput:** `977,268 lines/sec` (`0.1023s` total parse + detection time)
-- **Default Thresholds (`8 fails / 60s`, `900 km/h`):** `100.0%` Precision, `100.0%` Recall, `100.0%` F1 (`27` TP, `0` FP, `0` FN)
+- **Throughput:** `~879,000 lines/sec` (`~0.114s` total parse + 3-detector evaluation time)
+- **Default Thresholds (`8 fails / 60s`, `900 km/h`, `6 users & 5 IPs / 30m`):** `100.0%` Precision, `100.0%` Recall, `100.0%` F1 (`33` TP, `0` FP, `0` FN)
 
 ### Threshold Sensitivity Tradeoff
 
 | BF Threshold | Max Speed (km/h) | TP | FP | FN | Precision | Recall | F1 |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 3 fails / 60s | 250 | 27 | 1601 | 0 | 1.7% | 100.0% | 3.3% |
-| 5 fails / 60s | 500 | 27 | 85 | 0 | 24.1% | 100.0% | 38.8% |
-| 8 fails / 60s | 900 | 27 | 0 | 0 | 100.0% | 100.0% | 100.0% |
-| 15 fails / 60s | 1500 | 24 | 3 | 3 | 88.9% | 88.9% | 88.9% |
-| 25 fails / 60s | 5000 | 14 | 0 | 13 | 100.0% | 51.9% | 68.3% |
+| 3 fails / 60s | 250 | 33 | 1589 | 0 | 2.0% | 100.0% | 4.0% |
+| 5 fails / 60s | 500 | 33 | 73 | 0 | 31.1% | 100.0% | 47.5% |
+| 8 fails / 60s | 900 | 33 | 0 | 0 | 100.0% | 100.0% | 100.0% |
+| 15 fails / 60s | 1500 | 30 | 0 | 3 | 100.0% | 90.9% | 95.2% |
+| 25 fails / 60s | 5000 | 20 | 0 | 13 | 100.0% | 60.6% | 75.5% |
 
 ### Observations on the Threshold Tradeoff
 
