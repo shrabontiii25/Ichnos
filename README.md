@@ -6,7 +6,8 @@
 
 - `geo.py` — Shared IPv4-to-city coordinate lookup table (RFC 5737 documentation ranges) and Haversine great-circle distance calculator.
 - `generate.py` — Synthetic log generator producing normal user logins, 1–3 retry password typos, speed-bounded regional travel (`<650 km/h`), and labeled brute-force and impossible-travel attacks (`data/ground_truth.json`).
-- `detect.py` — Space-separated ISO-8601 log parser (`LogRecord` with `slots=True`), sliding-window brute-force detector (`collections.deque`), velocity-based impossible-travel detector, ground-truth evaluator, and threshold sensitivity sweep runner.
+- `detect.py` — Space-separated ISO-8601 and OpenSSH log parsers (`LogRecord` with `slots=True`), sliding-window brute-force detector, velocity-based impossible-travel detector, `/24` password-spraying detector, ground-truth evaluator, and JSON/CSV alert exporter.
+- `tests/` — Standard-library `unittest` suite (`test_geo_and_generate.py`, `test_detect.py`) and OpenSSH syslog fixture (`sample_ssh_auth.log`).
 
 ## Log Format
 
@@ -32,6 +33,9 @@ python3 detect.py --log data/auth.log --key data/ground_truth.json --sweep
 python3 detect.py --log data/auth.log --alerts-out data/alerts.json --alert-format json
 # 5. Run detectors on Linux OpenSSH /var/log/auth.log format
 python3 detect.py --log tests/sample_ssh_auth.log --format ssh
+
+# 6. Run the unit test suite
+python3 -m unittest discover -s tests -v
 ```
 
 ## Benchmark Results
