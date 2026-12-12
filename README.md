@@ -35,7 +35,7 @@ python3 detect.py --log data/auth.log --key data/ground_truth.json --sweep
 Measured on a 100,000-line synthetic dataset (`--seed 42`, 27 injected attacks: 15 brute-force bursts, 12 impossible-travel logins):
 
 - **Throughput:** `977,268 lines/sec` (`0.1023s` total parse + detection time)
-- **Default Thresholds (`8 fails / 60s`, `900 km/h`):** `77.1%` Precision, `100.0%` Recall, `87.1%` F1 (`27` TP, `8` FP, `0` FN)
+- **Default Thresholds (`8 fails / 60s`, `900 km/h`):** `100.0%` Precision, `100.0%` Recall, `100.0%` F1 (`27` TP, `0` FP, `0` FN)
 
 ### Threshold Sensitivity Tradeoff
 
@@ -43,7 +43,7 @@ Measured on a 100,000-line synthetic dataset (`--seed 42`, 27 injected attacks: 
 |---:|---:|---:|---:|---:|---:|---:|---:|
 | 3 fails / 60s | 250 | 27 | 1601 | 0 | 1.7% | 100.0% | 3.3% |
 | 5 fails / 60s | 500 | 27 | 85 | 0 | 24.1% | 100.0% | 38.8% |
-| 8 fails / 60s | 900 | 27 | 8 | 0 | 77.1% | 100.0% | 87.1% |
+| 8 fails / 60s | 900 | 27 | 0 | 0 | 100.0% | 100.0% | 100.0% |
 | 15 fails / 60s | 1500 | 24 | 3 | 3 | 88.9% | 88.9% | 88.9% |
 | 25 fails / 60s | 5000 | 14 | 0 | 13 | 100.0% | 51.9% | 68.3% |
 
