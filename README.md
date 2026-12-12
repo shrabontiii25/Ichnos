@@ -30,6 +30,8 @@ python3 detect.py --log data/auth.log --key data/ground_truth.json
 python3 detect.py --log data/auth.log --key data/ground_truth.json --sweep
 # 4. Export structured alerts to JSON or CSV
 python3 detect.py --log data/auth.log --alerts-out data/alerts.json --alert-format json
+# 5. Run detectors on Linux OpenSSH /var/log/auth.log format
+python3 detect.py --log tests/sample_ssh_auth.log --format ssh
 ```
 
 ## Benchmark Results

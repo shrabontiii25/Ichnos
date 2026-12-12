@@ -1,10 +1,11 @@
 import argparse
 import csv
 import json
+import re
 import time
 from collections import defaultdict, deque
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from geo import IP_GEO, haversine_km
 
@@ -30,6 +31,31 @@ def parse_logs(log_path: Path) -> list[LogRecord]:
                 continue
             ts_str, username, source_ip, result = line.split()
             records.append(LogRecord(parse_ts(ts_str), username, source_ip, result))
+    return records
+
+
+
+SSH_LOG_RE = re.compile(
+    r"^(?P<month>[A-Z][a-z]{2})\s+(?P<day>\d{1,2})\s+(?P<time>\d{2}:\d{2}:\d{2})\s+"
+    r"\S+\s+sshd\[\d+\]:\s+(?P<status>Failed|Accepted)\s+(?:password|publickey)\s+for\s+"
+    r"(?:invalid user\s+)?(?P<user>\S+)\s+from\s+(?P<ip>\d{1,3}(?:\.\d{1,3}){3})"
+)
+
+
+def parse_ssh_logs(log_path: Path, year: int = 2026) -> list[LogRecord]:
+    """Parse standard Linux OpenSSH /var/log/auth.log lines into LogRecord objects."""
+    records: list[LogRecord] = []
+    with log_path.open("r", encoding="utf-8") as f:
+        for line in f:
+            m = SSH_LOG_RE.match(line.strip())
+            if not m:
+                continue
+            ts = datetime.strptime(
+                f"{year} {m['month']} {int(m['day']):02d} {m['time']}",
+                "%Y %b %d %H:%M:%S",
+            ).replace(tzinfo=timezone.utc)
+            result = "success" if m["status"] == "Accepted" else "failure"
+            records.append(LogRecord(ts, m["user"], m["ip"], result))
     return records
 
 
@@ -245,6 +271,8 @@ def export_alerts(alerts: list[dict], out_path: Path, fmt: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Ichnos log-based threat detector & evaluator")
     parser.add_argument("--log", type=Path, default=Path("data/auth.log"), help="Input log path")
+    parser.add_argument("--format", choices=["synthetic", "ssh"], default="synthetic", help="Input log format")
+    parser.add_argument("--year", type=int, default=2026, help="Year assumed for syslog timestamps")
     parser.add_argument("--key", type=Path, default=Path("data/ground_truth.json"), help="Ground truth JSON path")
     parser.add_argument("--bf-threshold", type=int, default=8, help="Failed attempts threshold")
     parser.add_argument("--bf-window", type=int, default=60, help="Brute-force time window in seconds")
@@ -255,7 +283,7 @@ def main() -> None:
     args = parser.parse_args()
 
     t0 = time.perf_counter()
-    records = parse_logs(args.log)
+    records = parse_ssh_logs(args.log, args.year) if args.format == "ssh" else parse_logs(args.log)
     bf_alerts = detect_brute_force(records, args.bf_threshold, args.bf_window)
     it_alerts = detect_impossible_travel(records, args.max_speed)
     elapsed = time.perf_counter() - t0
