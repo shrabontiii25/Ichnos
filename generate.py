@@ -116,6 +116,54 @@ def inject_impossible_travel(
     return events, ground_truth, blackout_windows
 
 
+
+SPRAY_SUBNETS = [
+    "198.18.10",
+    "198.18.20",
+    "198.18.30",
+    "198.18.40",
+]
+
+
+def inject_password_spray(
+    rng: random.Random,
+    base_time: datetime,
+    span_seconds: int,
+    spray_attacks: int,
+    users: list[str],
+) -> tuple[list[tuple[datetime, str, str, str]], list[dict]]:
+    """Inject low-and-slow multi-user failed logins across rotating /24 subnet IPs."""
+    events: list[tuple[datetime, str, str, str]] = []
+    ground_truth: list[dict] = []
+
+    for i in range(1, spray_attacks + 1):
+        prefix = SPRAY_SUBNETS[(i - 1) % len(SPRAY_SUBNETS)]
+        subnet = f"{prefix}.0/24"
+        start_dt = base_time + timedelta(seconds=rng.randint(600, span_seconds - 2400))
+        targeted_users = rng.sample(users, k=min(len(users), rng.randint(6, 9)))
+
+        cursor = start_dt
+        attack_times: list[datetime] = []
+        for idx, user in enumerate(targeted_users):
+            cursor += timedelta(seconds=rng.randint(75, 160))
+            attacker_ip = f"{prefix}.{10 + idx}"
+            events.append((cursor, user, attacker_ip, "failure"))
+            attack_times.append(cursor)
+
+        ground_truth.append(
+            {
+                "id": f"PS-{i:03d}",
+                "type": "password_spray",
+                "entity": subnet,
+                "start_time": fmt_ts(attack_times[0]),
+                "end_time": fmt_ts(attack_times[-1]),
+                "distinct_users": len(targeted_users),
+            }
+        )
+
+    return events, ground_truth
+
+
 def generate_normal_traffic(
     rng: random.Random,
     base_time: datetime,
@@ -177,6 +225,7 @@ def main() -> None:
     parser.add_argument("--lines", type=int, default=10000, help="Total log lines to generate")
     parser.add_argument("--brute-force", type=int, default=12, help="Number of brute-force attacks")
     parser.add_argument("--impossible-travel", type=int, default=10, help="Number of impossible-travel attacks")
+    parser.add_argument("--spray", type=int, default=6, help="Number of password-spraying attacks")
     parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility")
     parser.add_argument("--log-out", type=Path, default=Path("data/auth.log"), help="Output log path")
     parser.add_argument("--key-out", type=Path, default=Path("data/ground_truth.json"), help="Output key path")
@@ -191,12 +240,13 @@ def main() -> None:
     it_events, it_gt, blackout = inject_impossible_travel(
         rng, base_time, span_seconds, args.impossible_travel, users
     )
+    ps_events, ps_gt = inject_password_spray(rng, base_time, span_seconds, args.spray, users)
 
-    normal_count = max(0, args.lines - len(bf_events) - len(it_events))
+    normal_count = max(0, args.lines - len(bf_events) - len(it_events) - len(ps_events))
     normal_events = generate_normal_traffic(rng, base_time, span_seconds, normal_count, blackout)
 
-    events = sorted(bf_events + it_events + normal_events, key=lambda e: e[0])
-    ground_truth = sorted(bf_gt + it_gt, key=lambda g: g["start_time"])
+    events = sorted(bf_events + it_events + ps_events + normal_events, key=lambda e: e[0])
+    ground_truth = sorted(bf_gt + it_gt + ps_gt, key=lambda g: g["start_time"])
 
     args.log_out.parent.mkdir(parents=True, exist_ok=True)
     with args.log_out.open("w", encoding="utf-8") as f:
@@ -208,7 +258,7 @@ def main() -> None:
 
     print(
         f"Generated {len(events):,} lines -> {args.log_out} "
-        f"with {len(ground_truth)} attacks ({args.brute_force} BF, {args.impossible_travel} IT) -> {args.key_out}"
+        f"with {len(ground_truth)} attacks ({args.brute_force} BF, {args.impossible_travel} IT, {args.spray} PS) -> {args.key_out}"
     )
 
 

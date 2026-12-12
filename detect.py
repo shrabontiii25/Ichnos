@@ -211,8 +211,10 @@ def run_sweep(records: list[LogRecord], ground_truth: list[dict]) -> None:
     print("| BF Threshold | Max Speed (km/h) | TP | FP | FN | Precision | Recall | F1 |")
     print("|---:|---:|---:|---:|---:|---:|---:|---:|")
     for bf_thresh, bf_win, speed in configs:
-        alerts = detect_brute_force(records, bf_thresh, bf_win) + detect_impossible_travel(
-            records, speed
+        alerts = (
+            detect_brute_force(records, bf_thresh, bf_win)
+            + detect_impossible_travel(records, speed)
+            + detect_password_spray(records)
         )
         m = evaluate(alerts, ground_truth)
         print(
@@ -221,6 +223,57 @@ def run_sweep(records: list[LogRecord], ground_truth: list[dict]) -> None:
             f"{m['precision']:.1%} | {m['recall']:.1%} | {m['f1']:.1%} |"
         )
 
+
+
+
+def subnet_24(ip: str) -> str:
+    parts = ip.split(".")
+    return f"{parts[0]}.{parts[1]}.{parts[2]}.0/24" if len(parts) == 4 else ip
+
+
+def detect_password_spray(
+    records: list[LogRecord],
+    min_users: int = 5,
+    window_seconds: int = 1800,
+) -> list[dict]:
+    """Flag /24 subnets failing logins against >= min_users distinct accounts within window_seconds."""
+    window = timedelta(seconds=window_seconds)
+    events_by_subnet: dict[str, deque[tuple[datetime, str]]] = defaultdict(deque)
+    active_by_subnet: dict[str, dict] = {}
+    alerts: list[dict] = []
+
+    for rec in records:
+        if rec.result != "failure":
+            continue
+
+        net = subnet_24(rec.source_ip)
+        q = events_by_subnet[net]
+        q.append((rec.ts, rec.username))
+        while q and (rec.ts - q[0][0]) > window:
+            q.popleft()
+
+        distinct_users = {u for _, u in q}
+        if len(distinct_users) >= min_users:
+            existing = active_by_subnet.get(net)
+            if existing and (rec.ts - existing["_last_dt"]) <= window:
+                existing["end_time"] = rec.ts
+                existing["_last_dt"] = rec.ts
+                existing["attempts"] = len(q)
+            else:
+                alert = {
+                    "type": "password_spray",
+                    "entity": net,
+                    "start_time": q[0][0],
+                    "end_time": rec.ts,
+                    "_last_dt": rec.ts,
+                    "attempts": len(q),
+                }
+                active_by_subnet[net] = alert
+                alerts.append(alert)
+
+    for a in alerts:
+        a.pop("_last_dt", None)
+    return alerts
 
 
 def serialize_alerts(alerts: list[dict]) -> list[dict]:
@@ -277,6 +330,8 @@ def main() -> None:
     parser.add_argument("--bf-threshold", type=int, default=8, help="Failed attempts threshold")
     parser.add_argument("--bf-window", type=int, default=60, help="Brute-force time window in seconds")
     parser.add_argument("--max-speed", type=float, default=900.0, help="Max plausible travel speed (km/h)")
+    parser.add_argument("--spray-users", type=int, default=5, help="Distinct failed users threshold for spray")
+    parser.add_argument("--spray-window", type=int, default=1800, help="Password-spray window in seconds")
     parser.add_argument("--sweep", action="store_true", help="Run threshold sensitivity sweep")
     parser.add_argument("--alerts-out", type=Path, default=None, help="Optional path to export alerts")
     parser.add_argument("--alert-format", choices=["json", "csv"], default="json", help="Alert export format")
@@ -286,13 +341,14 @@ def main() -> None:
     records = parse_ssh_logs(args.log, args.year) if args.format == "ssh" else parse_logs(args.log)
     bf_alerts = detect_brute_force(records, args.bf_threshold, args.bf_window)
     it_alerts = detect_impossible_travel(records, args.max_speed)
+    ps_alerts = detect_password_spray(records, args.spray_users, args.spray_window)
     elapsed = time.perf_counter() - t0
 
-    all_alerts = bf_alerts + it_alerts
+    all_alerts = bf_alerts + it_alerts + ps_alerts
     throughput = len(records) / elapsed if elapsed > 0 else 0.0
 
     print(f"Processed {len(records):,} lines in {elapsed:.4f}s ({throughput:,.0f} lines/sec)")
-    print(f"Detections: {len(all_alerts)} total ({len(bf_alerts)} brute-force, {len(it_alerts)} impossible-travel)")
+    print(f"Detections: {len(all_alerts)} total ({len(bf_alerts)} brute-force, {len(it_alerts)} impossible-travel, {len(ps_alerts)} password-spray)")
     if args.alerts_out:
         export_alerts(all_alerts, args.alerts_out, args.alert_format)
         print(f"Exported {len(all_alerts)} alerts ({args.alert_format.upper()}) -> {args.alerts_out}")
