@@ -111,6 +111,8 @@ def detect_impossible_travel(
                             "speed_kmh": round(speed_kmh, 1),
                         }
                     )
+                    # Keep prior trusted location anchored so the return leg does not double-fire
+                    continue
 
         last_login[rec.username] = (rec.ts, rec.source_ip)
 
