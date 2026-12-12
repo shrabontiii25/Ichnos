@@ -3,7 +3,7 @@ import json
 import random
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from geo import IP_GEO, haversine_km
+from geo import ATTACKER_IPS, IP_GEO, haversine_km
 
 USER_PROFILES = {
     "alice": ("198.51.100.10", "198.51.100.20"),   # KL / Singapore
@@ -21,6 +21,47 @@ USER_PROFILES = {
 
 def fmt_ts(dt: datetime) -> str:
     return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def inject_brute_force(
+    rng: random.Random,
+    base_time: datetime,
+    span_seconds: int,
+    bf_attacks: int,
+    users: list[str],
+) -> tuple[list[tuple[datetime, str, str, str]], list[dict]]:
+    """Inject concentrated failed-login bursts from attacker IPs."""
+    events: list[tuple[datetime, str, str, str]] = []
+    ground_truth: list[dict] = []
+
+    for i in range(1, bf_attacks + 1):
+        attacker_ip = ATTACKER_IPS[(i - 1) % len(ATTACKER_IPS)]
+        start_dt = base_time + timedelta(seconds=rng.randint(300, span_seconds - 600))
+        attempts = rng.randint(12, 28)
+        duration_sec = rng.randint(15, 45)
+        targeted_single_user = rng.choice([True, False])
+        fixed_user = rng.choice(users)
+
+        attack_times = sorted(
+            start_dt + timedelta(seconds=rng.randint(0, duration_sec))
+            for _ in range(attempts)
+        )
+        for t in attack_times:
+            user = fixed_user if targeted_single_user else rng.choice(users)
+            events.append((t, user, attacker_ip, "failure"))
+
+        ground_truth.append(
+            {
+                "id": f"BF-{i:03d}",
+                "type": "brute_force",
+                "entity": attacker_ip,
+                "start_time": fmt_ts(attack_times[0]),
+                "end_time": fmt_ts(attack_times[-1]),
+                "attempts": attempts,
+            }
+        )
+
+    return events, ground_truth
 
 
 def generate_normal_traffic(
@@ -46,7 +87,6 @@ def generate_normal_traffic(
         if user in user_last_state:
             prev_dt, prev_ip = user_last_state[user]
             elapsed_h = max((cursor - prev_dt).total_seconds() / 3600.0, 1e-6)
-            # 5% chance to switch cities only if elapsed time keeps speed under 650 km/h
             if rng.random() < 0.05:
                 candidate = alt_ip if prev_ip == home_ip else home_ip
                 c1, c2 = IP_GEO[prev_ip], IP_GEO[candidate]
@@ -58,7 +98,6 @@ def generate_normal_traffic(
 
         roll = rng.random()
         if roll < 0.05 and len(events) + 2 <= count:
-            # 1-3 quick mistyped passwords followed by a successful login
             retries = rng.choice([1, 2, 3])
             for r in range(retries):
                 if len(events) < count:
@@ -70,7 +109,6 @@ def generate_normal_traffic(
                 events.append((succ_dt, user, chosen_ip, "success"))
                 user_last_state[user] = (succ_dt, chosen_ip)
         elif roll < 0.07:
-            # Isolated single failed login
             events.append((cursor, user, chosen_ip, "failure"))
         else:
             events.append((cursor, user, chosen_ip, "success"))
@@ -82,6 +120,7 @@ def generate_normal_traffic(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Ichnos synthetic auth log generator")
     parser.add_argument("--lines", type=int, default=10000, help="Total log lines to generate")
+    parser.add_argument("--brute-force", type=int, default=12, help="Number of brute-force attacks")
     parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility")
     parser.add_argument("--log-out", type=Path, default=Path("data/auth.log"), help="Output log path")
     parser.add_argument("--key-out", type=Path, default=Path("data/ground_truth.json"), help="Output key path")
@@ -90,9 +129,14 @@ def main() -> None:
     rng = random.Random(args.seed)
     base_time = datetime(2026, 12, 12, 0, 0, 0, tzinfo=timezone.utc)
     span_seconds = 7 * 24 * 3600
+    users = list(USER_PROFILES.keys())
 
-    events = generate_normal_traffic(rng, base_time, span_seconds, args.lines)
-    events.sort(key=lambda e: e[0])
+    bf_events, bf_gt = inject_brute_force(rng, base_time, span_seconds, args.brute_force, users)
+    normal_count = max(0, args.lines - len(bf_events))
+    normal_events = generate_normal_traffic(rng, base_time, span_seconds, normal_count)
+
+    events = sorted(bf_events + normal_events, key=lambda e: e[0])
+    ground_truth = sorted(bf_gt, key=lambda g: g["start_time"])
 
     args.log_out.parent.mkdir(parents=True, exist_ok=True)
     with args.log_out.open("w", encoding="utf-8") as f:
@@ -100,9 +144,9 @@ def main() -> None:
             f.write(f"{fmt_ts(dt)} {user} {ip} {result}\n")
 
     with args.key_out.open("w", encoding="utf-8") as f:
-        json.dump([], f, indent=2)
+        json.dump(ground_truth, f, indent=2)
 
-    print(f"Generated {len(events):,} normal log lines -> {args.log_out}")
+    print(f"Generated {len(events):,} lines with {len(ground_truth)} brute-force attacks -> {args.key_out}")
 
 
 if __name__ == "__main__":
