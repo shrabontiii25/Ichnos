@@ -28,6 +28,8 @@ python3 detect.py --log data/auth.log --key data/ground_truth.json
 
 # 3. Run the threshold sensitivity sweep
 python3 detect.py --log data/auth.log --key data/ground_truth.json --sweep
+# 4. Export structured alerts to JSON or CSV
+python3 detect.py --log data/auth.log --alerts-out data/alerts.json --alert-format json
 ```
 
 ## Benchmark Results
