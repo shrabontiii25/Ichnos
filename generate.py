@@ -64,11 +64,64 @@ def inject_brute_force(
     return events, ground_truth
 
 
+def inject_impossible_travel(
+    rng: random.Random,
+    base_time: datetime,
+    span_seconds: int,
+    it_attacks: int,
+    users: list[str],
+) -> tuple[list[tuple[datetime, str, str, str]], list[dict], dict[str, list[tuple[datetime, datetime]]]]:
+    """Inject consecutive successful logins from cities >3,000 km apart within 5-20 minutes."""
+    events: list[tuple[datetime, str, str, str]] = []
+    ground_truth: list[dict] = []
+    blackout_windows: dict[str, list[tuple[datetime, datetime]]] = {u: [] for u in users}
+    all_normal_ips = list({ip for pair in USER_PROFILES.values() for ip in pair})
+
+    for i in range(1, it_attacks + 1):
+        user = users[(i - 1) % len(users)]
+        home_ip, _ = USER_PROFILES[user]
+        city1, lat1, lon1 = IP_GEO[home_ip]
+
+        distant_ips = [
+            ip
+            for ip in all_normal_ips
+            if haversine_km(lat1, lon1, IP_GEO[ip][1], IP_GEO[ip][2]) > 3000
+        ]
+        far_ip = rng.choice(distant_ips)
+        city2, lat2, lon2 = IP_GEO[far_ip]
+        dist_km = haversine_km(lat1, lon1, lat2, lon2)
+
+        t1 = base_time + timedelta(seconds=rng.randint(600, span_seconds - 3600))
+        gap_sec = rng.randint(300, 1200)
+        t2 = t1 + timedelta(seconds=gap_sec)
+        speed_kmh = dist_km / (gap_sec / 3600.0)
+
+        events.append((t1, user, home_ip, "success"))
+        events.append((t2, user, far_ip, "success"))
+        blackout_windows[user].append((t1 - timedelta(hours=6), t2 + timedelta(hours=6)))
+
+        ground_truth.append(
+            {
+                "id": f"IT-{i:03d}",
+                "type": "impossible_travel",
+                "entity": user,
+                "start_time": fmt_ts(t1),
+                "end_time": fmt_ts(t2),
+                "from_city": city1,
+                "to_city": city2,
+                "speed_kmh": round(speed_kmh, 1),
+            }
+        )
+
+    return events, ground_truth, blackout_windows
+
+
 def generate_normal_traffic(
     rng: random.Random,
     base_time: datetime,
     span_seconds: int,
     count: int,
+    blackout_windows: dict[str, list[tuple[datetime, datetime]]],
 ) -> list[tuple[datetime, str, str, str]]:
     """Generate realistic normal logins, occasional typos, and valid regional travel."""
     events: list[tuple[datetime, str, str, str]] = []
@@ -81,8 +134,10 @@ def generate_normal_traffic(
     while len(events) < count:
         cursor += timedelta(seconds=rng.uniform(0.2 * step, 1.8 * step))
         user = rng.choice(users)
-        home_ip, alt_ip = USER_PROFILES[user]
+        if any(start <= cursor <= end for start, end in blackout_windows.get(user, [])):
+            continue
 
+        home_ip, alt_ip = USER_PROFILES[user]
         chosen_ip = home_ip
         if user in user_last_state:
             prev_dt, prev_ip = user_last_state[user]
@@ -121,6 +176,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Ichnos synthetic auth log generator")
     parser.add_argument("--lines", type=int, default=10000, help="Total log lines to generate")
     parser.add_argument("--brute-force", type=int, default=12, help="Number of brute-force attacks")
+    parser.add_argument("--impossible-travel", type=int, default=10, help="Number of impossible-travel attacks")
     parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility")
     parser.add_argument("--log-out", type=Path, default=Path("data/auth.log"), help="Output log path")
     parser.add_argument("--key-out", type=Path, default=Path("data/ground_truth.json"), help="Output key path")
@@ -132,11 +188,15 @@ def main() -> None:
     users = list(USER_PROFILES.keys())
 
     bf_events, bf_gt = inject_brute_force(rng, base_time, span_seconds, args.brute_force, users)
-    normal_count = max(0, args.lines - len(bf_events))
-    normal_events = generate_normal_traffic(rng, base_time, span_seconds, normal_count)
+    it_events, it_gt, blackout = inject_impossible_travel(
+        rng, base_time, span_seconds, args.impossible_travel, users
+    )
 
-    events = sorted(bf_events + normal_events, key=lambda e: e[0])
-    ground_truth = sorted(bf_gt, key=lambda g: g["start_time"])
+    normal_count = max(0, args.lines - len(bf_events) - len(it_events))
+    normal_events = generate_normal_traffic(rng, base_time, span_seconds, normal_count, blackout)
+
+    events = sorted(bf_events + it_events + normal_events, key=lambda e: e[0])
+    ground_truth = sorted(bf_gt + it_gt, key=lambda g: g["start_time"])
 
     args.log_out.parent.mkdir(parents=True, exist_ok=True)
     with args.log_out.open("w", encoding="utf-8") as f:
@@ -146,7 +206,10 @@ def main() -> None:
     with args.key_out.open("w", encoding="utf-8") as f:
         json.dump(ground_truth, f, indent=2)
 
-    print(f"Generated {len(events):,} lines with {len(ground_truth)} brute-force attacks -> {args.key_out}")
+    print(
+        f"Generated {len(events):,} lines -> {args.log_out} "
+        f"with {len(ground_truth)} attacks ({args.brute_force} BF, {args.impossible_travel} IT) -> {args.key_out}"
+    )
 
 
 if __name__ == "__main__":
