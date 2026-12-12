@@ -1,4 +1,5 @@
 import argparse
+import csv
 import json
 import time
 from collections import defaultdict, deque
@@ -216,6 +217,31 @@ def serialize_alerts(alerts: list[dict]) -> list[dict]:
     return serialized
 
 
+
+def export_alerts(alerts: list[dict], out_path: Path, fmt: str) -> None:
+    """Write structured alerts to disk as JSON or CSV."""
+    rows = serialize_alerts(alerts)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if fmt == "json":
+        out_path.write_text(json.dumps(rows, indent=2), encoding="utf-8")
+    else:
+        fieldnames = [
+            "alert_id",
+            "type",
+            "entity",
+            "start_time",
+            "end_time",
+            "attempts",
+            "from_city",
+            "to_city",
+            "speed_kmh",
+        ]
+        with out_path.open("w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=fieldnames)
+            writer.writeheader()
+            writer.writerows(rows)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Ichnos log-based threat detector & evaluator")
     parser.add_argument("--log", type=Path, default=Path("data/auth.log"), help="Input log path")
@@ -224,6 +250,8 @@ def main() -> None:
     parser.add_argument("--bf-window", type=int, default=60, help="Brute-force time window in seconds")
     parser.add_argument("--max-speed", type=float, default=900.0, help="Max plausible travel speed (km/h)")
     parser.add_argument("--sweep", action="store_true", help="Run threshold sensitivity sweep")
+    parser.add_argument("--alerts-out", type=Path, default=None, help="Optional path to export alerts")
+    parser.add_argument("--alert-format", choices=["json", "csv"], default="json", help="Alert export format")
     args = parser.parse_args()
 
     t0 = time.perf_counter()
@@ -237,6 +265,9 @@ def main() -> None:
 
     print(f"Processed {len(records):,} lines in {elapsed:.4f}s ({throughput:,.0f} lines/sec)")
     print(f"Detections: {len(all_alerts)} total ({len(bf_alerts)} brute-force, {len(it_alerts)} impossible-travel)")
+    if args.alerts_out:
+        export_alerts(all_alerts, args.alerts_out, args.alert_format)
+        print(f"Exported {len(all_alerts)} alerts ({args.alert_format.upper()}) -> {args.alerts_out}")
 
     if args.key.exists():
         ground_truth = json.loads(args.key.read_text(encoding="utf-8"))
