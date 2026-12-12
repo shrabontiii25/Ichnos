@@ -332,7 +332,8 @@ def main() -> None:
     parser.add_argument("--bf-threshold", type=int, default=8, help="Failed attempts threshold")
     parser.add_argument("--bf-window", type=int, default=60, help="Brute-force time window in seconds")
     parser.add_argument("--max-speed", type=float, default=900.0, help="Max plausible travel speed (km/h)")
-    parser.add_argument("--spray-users", type=int, default=5, help="Distinct failed users threshold for spray")
+    parser.add_argument("--spray-users", type=int, default=6, help="Distinct failed users threshold for spray")
+    parser.add_argument("--spray-ips", type=int, default=5, help="Distinct /24 source IPs threshold for spray")
     parser.add_argument("--spray-window", type=int, default=1800, help="Password-spray window in seconds")
     parser.add_argument("--sweep", action="store_true", help="Run threshold sensitivity sweep")
     parser.add_argument("--alerts-out", type=Path, default=None, help="Optional path to export alerts")
@@ -343,7 +344,12 @@ def main() -> None:
     records = parse_ssh_logs(args.log, args.year) if args.format == "ssh" else parse_logs(args.log)
     bf_alerts = detect_brute_force(records, args.bf_threshold, args.bf_window)
     it_alerts = detect_impossible_travel(records, args.max_speed)
-    ps_alerts = detect_password_spray(records, args.spray_users, args.spray_window)
+    ps_alerts = detect_password_spray(
+        records,
+        min_users=args.spray_users,
+        min_ips=args.spray_ips,
+        window_seconds=args.spray_window,
+    )
     elapsed = time.perf_counter() - t0
 
     all_alerts = bf_alerts + it_alerts + ps_alerts
